@@ -5,9 +5,18 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  # Exact PrimeIntellect-ai/verifiers commit this repo is developed/tested against (verifiers 0.5.3.dev4).
+  # Bump deliberately together with the README/results when upgrading.
+  VERIFIERS_REF: 1a23ea73ddedfa14861e4ea7a0ddcbcbd1a86918
+
 jobs:
   test-and-validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -29,27 +38,41 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python-version }} .venv
           uv pip install --python .venv/bin/python \
-            "verifiers @ git+https://github.com/PrimeIntellect-ai/verifiers.git" \
-            pytest pytest-asyncio
+            "verifiers @ git+https://github.com/PrimeIntellect-ai/verifiers.git@${VERIFIERS_REF}" \
+            "pytest>=8.0.0" "pytest-asyncio>=0.24.0"
           uv pip install --python .venv/bin/python --no-deps -e .
+
+      - name: Check 100% function type annotations (src + scripts + tests)
+        run: .venv/bin/python scripts/check_annotations.py src scripts tests
 
       - name: Run pytest unit & integration tests
         run: .venv/bin/pytest -v
 
       - name: Run vf-validate (23 gold + 23 noop checks)
         run: |
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
           .venv/bin/vf-validate raredx_verifiers \
             --runtime.type subprocess \
             --clean \
-            -o /tmp/vf-ci-validate
+            -o "$out"
 
       - name: Run zero-credential end-to-end vf-run A/B harness check
         run: .venv/bin/python scripts/demo_ab.py --check
 
       - name: Verify archived summary replay & config dry-runs
         run: |
-          python3 scripts/summarize_traces.py --from-summary results/demo_ab_all23.json >/dev/null
+          for summary in results/*.json; do
+            rendered="$(python3 scripts/summarize_traces.py --from-summary "$summary")"
+            # Fail on an empty render or a summary with zero tasks.
+            test "$(printf '%s\n' "$rendered" | grep -c '^| ')" -ge 2
+            if printf '%s\n' "$rendered" | grep -Eq '\| 0 \| 0\.00/0 \|'; then
+              echo "::error::$summary has an arm with zero tasks"; exit 1
+            fi
+          done
+          dry_root="$(mktemp -d)"
+          trap 'rm -rf "$dry_root"' EXIT
           for cfg in configs/*.toml; do
             LMSTUDIO_API_KEY=ci OPENAI_API_KEY=ci PRIME_API_KEY=ci \
-              .venv/bin/vf-run @ "$cfg" --dry-run -o /tmp/vf-ci-dry >/dev/null
+              .venv/bin/vf-run @ "$cfg" --dry-run -o "$dry_root/$(basename "$cfg" .toml)" >/dev/null
           done

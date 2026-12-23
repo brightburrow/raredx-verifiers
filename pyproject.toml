@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24.0"]
+requires = ["hatchling>=1.27.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -7,21 +7,28 @@ name = "raredx-verifiers"
 version = "0.1.0"
 description = "Prime Intellect verifiers.v1 evaluation and verifier-guided repair Taskset ported from OpenGoat Rare Diseases Map (raredx-agent)."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
   { name = "Bright Burrow Labs" },
 ]
 keywords = ["verifiers", "prime-intellect", "agentic-rl", "biomedical-ai", "evaluation", "rare-diseases"]
+# ``verifiers.v1`` first ships in 0.5.3.dev*; bare ``verifiers`` resolves to 0.5.2 (no v1).
+# CI additionally pins the exact tested git commit (see .github/workflows/ci.yml).
 dependencies = [
-  "verifiers",
+  "verifiers>=0.5.3.dev4",
 ]
 
 [dependency-groups]
 dev = [
-  "pytest>=7.0.0",
-  "pytest-asyncio>=0.21.0",
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.24.0",
 ]
+
+# Reproducible ``uv sync`` / ``uv run``: the commit this repo was developed and tested against.
+[tool.uv.sources]
+verifiers = { git = "https://github.com/PrimeIntellect-ai/verifiers.git", rev = "1a23ea73ddedfa14861e4ea7a0ddcbcbd1a86918" }
 
 [project.urls]
 Homepage = "https://brightburrowlabs.com"

@@ -6,6 +6,9 @@
       "meta": {
         "model": "muse-glimmer-1.5-q8-dflash2",
         "subset": "all23",
+        "selected_ids": [
+          "dose-trap"
+        ],
         "max_repair_turns": 1,
         "max_turns": 2,
         "harness": "null"

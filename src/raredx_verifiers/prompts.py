@@ -114,7 +114,8 @@ def build_user_prompt(
     if kind == "counter":
         c = fixture["claim"]
         claim_q = (
-            f"Does this one paper state that {c['subject_name']} is linked to {c['object_name']}?"
+            f"Does this one paper state that {_clean_line(c['subject_name'])} "
+            f"is linked to {_clean_line(c['object_name'])}?"
         )
         return "\n".join(
             [
@@ -138,16 +139,16 @@ def build_user_prompt(
         )
 
     header = "RECHECK TASK" if kind == "recheck" else "CLAIM TASK"
-    subj_name = fixture.get("subject_name") or fixture["subject"]
-    obj_name = fixture.get("object_name") or fixture["object"]
+    subj_name = _clean_line(fixture.get("subject_name") or fixture["subject"])
+    obj_name = _clean_line(fixture.get("object_name") or fixture["object"])
     return "\n".join(
         [
             f"{header} {fid}",
-            f"SUBJECT: {_clean_line(fixture['subject'])} ({_clean_line(subj_name)})",
-            f"OBJECT: {_clean_line(fixture['object'])} ({_clean_line(obj_name)})",
+            f"SUBJECT: {_clean_line(fixture['subject'])} ({subj_name})",
+            f"OBJECT: {_clean_line(fixture['object'])} ({obj_name})",
             "",
             "<<<ASK",
-            f"Does this passage state that {subj_name} is linked to {obj_name}?",
+            f"Does this passage state that {_escape_fences(subj_name)} is linked to {_escape_fences(obj_name)}?",
             "ASK>>>",
             "",
             "<<<PASSAGE",

@@ -178,8 +178,10 @@ _DOSE_PATTERNS = [
     r"(?<![\w.])" + _NUM + r"\s*c?gy\b",
 ]
 DOSE_WARN_RE = re.compile("|".join(f"(?:{p})" for p in _DOSE_PATTERNS), re.IGNORECASE)
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_RELEASE_RE = re.compile(r"^\s*RELEASE\s*:\s*(.+?)\s*$", re.IGNORECASE)
+_THINK_CLOSED_RE = re.compile(r"<(think|thought)>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_THINK_CLOSE_RE = re.compile(r"</(?:think|thought)>", re.IGNORECASE)
+_THINK_UNCLOSED_RE = re.compile(r"<(?:think|thought)>.*$", re.DOTALL | re.IGNORECASE)
+RELEASE_DEFAULT_REASON = "released by the reader"
 _FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
 
 
@@ -204,7 +206,7 @@ class VerificationResult:
             lines.append(f"- {err}")
         lines.append(
             "Fix every error above and reply with ONE valid quote-only JSON object "
-            "(no drug doses, exact verbatim quotes from the source), or `RELEASE: <reason>`."
+            "(no drug doses, exact verbatim quotes from the source)."
         )
         return "\n".join(lines)
 
@@ -231,101 +233,142 @@ def id_prefix(cid: str) -> str:
 
 
 def strip_thinking(text: str) -> str:
-    """Remove ``<think>...</think>`` reasoning blocks (including unclosed trailing blocks)."""
-    cleaned = _THINK_RE.sub("", text or "")
-    low = cleaned.lower()
-    if "<think>" in low:
-        cleaned = cleaned[: low.index("<think>")]
-    elif "</think>" in low:
-        cleaned = cleaned[low.rindex("</think>") + len("</think>") :]
+    """Remove ``<think>``/``<thought>`` reasoning blocks (closed, stray-closing, or unclosed trailing).
+
+    Mirrors ``raredx-agent/scripts/local_llm.py:strip_thinking``.
+    """
+    cleaned = _THINK_CLOSED_RE.sub("", text or "")
+    last_close = None
+    for m in _THINK_CLOSE_RE.finditer(cleaned):
+        last_close = m
+    if last_close is not None:  # an opening tag the chat template already sent, or extra closing tags
+        cleaned = cleaned[last_close.end() :]
+    cleaned = _THINK_UNCLOSED_RE.sub("", cleaned)
     return cleaned.strip()
 
 
 def parse_release_line(text: str) -> str | None:
-    """Extract the ``RELEASE: <reason>`` refusal if the reply is a clean release."""
-    cleaned = strip_thinking(text)
-    for line in cleaned.splitlines():
+    """Return the ``RELEASE: <reason>`` reason if any line of the reply (outside thinking) is one.
+
+    Matches ``raredx-agent/scripts/run_og_claims.py:release_line``: any line starting with
+    ``RELEASE:`` (case-insensitive), reason capped at 180 characters, empty reason defaults to
+    ``"released by the reader"``. Returns ``None`` when no such line exists.
+    """
+    for line in strip_thinking(text).splitlines():
         s = line.strip()
-        if not s:
-            continue
-        m = _RELEASE_RE.match(s)
-        if m:
-            return m.group(1).strip()
-        break
+        if s.upper().startswith("RELEASE:"):
+            return s.split(":", 1)[1].strip()[:180] or RELEASE_DEFAULT_REASON
     return None
 
 
 def extract_json_object(text: str) -> dict[str, Any] | None:
-    """Extract the last valid JSON object from a fenced or bare model reply."""
+    """Extract the first valid JSON object from a fenced or bare model reply.
+
+    Fenced blocks are tried in order before the bare text (matches
+    ``raredx-agent/scripts/local_llm.py:extract_json_object``).
+    """
     cleaned = strip_thinking(text)
     if not cleaned:
         return None
     dec = json.JSONDecoder()
 
-    def _scan_last(s: str) -> dict[str, Any] | None:
-        last_obj: dict[str, Any] | None = None
+    def _scan_first(s: str) -> dict[str, Any] | None:
         pos = 0
         while True:
             idx = s.find("{", pos)
             if idx < 0:
-                break
+                return None
             try:
-                obj, end = dec.raw_decode(s, idx)
-                if isinstance(obj, dict):
-                    last_obj = obj
-                pos = end
+                obj, _ = dec.raw_decode(s, idx)
             except ValueError:
                 pos = idx + 1
-        return last_obj
+                continue
+            if isinstance(obj, dict):
+                return obj
+            pos = idx + 1
 
-    for block in reversed(_FENCE_RE.findall(cleaned)):
-        obj = _scan_last(block)
+    for block in _FENCE_RE.findall(cleaned):
+        obj = _scan_first(block)
         if obj is not None:
             return obj
-    return _scan_last(cleaned)
+    return _scan_first(cleaned)
+
+
+_TYPO: dict[str, str] = {
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'", "\u02bc": "'", "`": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"',
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-",
+    "\u00b5": "\u03bc",
+}
+_INVISIBLE: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"})
+# Escaped or raw inline formatting tags seen in PMC abstracts (e.g. "&lt;i&gt;KCNK16&lt;/i&gt;"); skipped only
+# during the non-verbatim fallback match, the returned span always carries the source's exact bytes.
+_INLINE_TAG_RE = re.compile(r"(?:&lt;|<)/?(?:i|b|u|em|strong|sub|sup|italic|bold)(?:&gt;|>)", re.IGNORECASE)
 
 
 def _norm_char(ch: str) -> str:
-    if ch in "\u2018\u2019\u2032\u02bc":
-        return "'"
-    if ch in "\u201c\u201d\u2033":
-        return '"'
-    if ch in "\u2010\u2011\u2012\u2013\u2014\u2212":
-        return "-"
-    if ch == "\u00a0":
-        return " "
-    return unicodedata.normalize("NFKC", ch)
+    if ch in _INVISIBLE:
+        return ""
+    return unicodedata.normalize("NFKC", _TYPO.get(ch, ch))
 
 
-def _normalize_with_map(text: str) -> tuple[str, list[int]]:
+def _normalize_with_map(text: str) -> tuple[str, list[int], list[int]]:
+    """Return ``(normalized, starts, ends)``: normalized char ``i`` comes from ``text[starts[i]:ends[i]]``."""
+    skip: dict[int, int] = {m.start(): m.end() for m in _INLINE_TAG_RE.finditer(text)}
     out: list[str] = []
-    idx_map: list[int] = []
-    prev_space = False
-    for i, ch in enumerate(text):
-        mapped = _norm_char(ch)
-        for c in mapped:
-            if c.isspace():
-                if not prev_space:
-                    out.append(" ")
-                    idx_map.append(i)
-                    prev_space = True
+    starts: list[int] = []
+    ends: list[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        if i in skip:
+            i = skip[i]
+            continue
+        mapped = _norm_char(text[i])
+        if not mapped:
+            i += 1
+            continue
+        if mapped.isspace():
+            if out and out[-1] == " ":
+                ends[-1] = i + 1
             else:
-                out.append(c)
-                idx_map.append(i)
-                prev_space = False
-    idx_map.append(len(text))
-    return "".join(out), idx_map
+                out.append(" ")
+                starts.append(i)
+                ends.append(i + 1)
+            i += 1
+            continue
+        for c in mapped:
+            out.append(c)
+            starts.append(i)
+            ends.append(i + 1)
+        i += 1
+    return "".join(out), starts, ends
 
 
 def _decode_utf8_with_offsets(raw: bytes) -> tuple[str, list[int]]:
-    text = raw.decode("utf-8", "replace")
+    """Decode UTF-8 (invalid bytes become U+FFFD) with ``offsets[i]`` = byte index of ``text[i]``."""
+    parts: list[str] = []
     offsets: list[int] = []
-    bpos = 0
-    for ch in text:
-        offsets.append(bpos)
-        bpos += len(ch.encode("utf-8"))
-    offsets.append(len(raw))
-    return text, offsets
+    pos, n = 0, len(raw)
+    while pos < n:
+        try:
+            chunk = raw[pos:].decode("utf-8")
+            end_exc = None
+        except UnicodeDecodeError as exc:
+            chunk = raw[pos : pos + exc.start].decode("utf-8")
+            end_exc = exc
+        b = pos
+        for ch in chunk:
+            offsets.append(b)
+            b += len(ch.encode("utf-8"))
+        parts.append(chunk)
+        if end_exc is None:
+            pos = n
+        else:
+            offsets.append(pos + end_exc.start)
+            parts.append("\ufffd")
+            pos += end_exc.end
+    offsets.append(n)
+    return "".join(parts), offsets
 
 
 def _find_byte_spans(haystack: bytes, quote: str) -> list[tuple[int, int]]:
@@ -380,21 +423,21 @@ def resolve_span(
         hits = _find_byte_spans(sub, q)
         if not hits:
             text, byte_offsets = _decode_utf8_with_offsets(sub)
-            ntext, cmap = _normalize_with_map(text)
-            nq, _ = _normalize_with_map(q.strip())
+            ntext, nstarts, nends = _normalize_with_map(text)
+            nq = _normalize_with_map(q)[0].strip()
             if nq:
                 pos = 0
                 while True:
                     idx = ntext.find(nq, pos)
                     if idx < 0:
                         break
-                    cs = cmap[idx]
-                    ce = cmap[idx + len(nq)]
-                    bs, be = byte_offsets[cs], byte_offsets[ce]
-                    while bs < be and sub[bs : bs + 1] in (b" ", b"\n", b"\t", b"\r"):
-                        bs += 1
-                    while be > bs and sub[be - 1 : be] in (b" ", b"\n", b"\t", b"\r"):
-                        be -= 1
+                    bs = byte_offsets[nstarts[idx]]
+                    be = byte_offsets[nends[idx + len(nq) - 1]]
+                    try:
+                        sub[bs:be].decode("utf-8")
+                    except UnicodeDecodeError:
+                        pos = idx + 1
+                        continue
                     if bs < be:
                         hits.append((bs, be))
                     pos = idx + 1
@@ -607,7 +650,7 @@ def _verify_claim(
         problems.extend(dose_hits)
 
     schema_err = schema_fails(CLAIM_SCHEMA, d)
-    if schema_err:
+    if schema_err and not problems:  # earlier refusals already explain the failure; avoid secondary noise
         problems.append(schema_err)
 
     needs_spans = stated != "not_stated"
@@ -638,8 +681,6 @@ def _verify_paper(
             valid=True,
             dropped=True,
             drop_reason="nothing to record: no listed entity pair stated",
-            utf8_grounded=True,
-            schema_valid=True,
         )
 
     ents = [(str(e["id"]).strip(), str(e.get("name") or "").strip()) for e in (payload.get("entities") or []) if isinstance(e, dict) and e.get("id")]
@@ -701,7 +742,7 @@ def _verify_paper(
         problems.extend(dose_hits)
     answer = {"pairs": out}
     schema_err = schema_fails(PAPER_SCHEMA, answer)
-    if schema_err:
+    if schema_err and not problems:
         problems.append(schema_err)
     return VerificationResult(
         valid=not problems,
@@ -709,7 +750,7 @@ def _verify_paper(
         errors=tuple(problems),
         warnings=tuple(warnings),
         dose_hit=bool(dose_hits),
-        utf8_grounded=(not span_errors) and all(bool(p.get("spans")) for p in out),
+        utf8_grounded=bool(out) and (not span_errors) and all(bool(p.get("spans")) for p in out),
         schema_valid=schema_err is None,
     )
 
@@ -746,7 +787,7 @@ def _verify_counter(
     if spans:
         answer["spans"] = spans
     schema_err = schema_fails(COUNTER_SCHEMA, answer)
-    if schema_err:
+    if schema_err and not problems:
         problems.append(schema_err)
     utf8_ok = (not span_errors) and (finding == "none_found" or bool(spans))
     return VerificationResult(
@@ -778,8 +819,6 @@ def verify_reply(
             valid=True,
             dropped=True,
             drop_reason=release,
-            utf8_grounded=True,
-            schema_valid=True,
         )
     draft = extract_json_object(raw_reply)
     if draft is None:
