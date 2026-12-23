@@ -114,7 +114,7 @@ LMSTUDIO_API_KEY=local .venv/bin/vf-run @ configs/lmstudio_repair.toml --select.
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Live local vf-run smoke (muse-glimmer-1.5, dose-trap) | `muse-glimmer-1.5-q8-dflash2` | 1 | 1.00/1 | 1.000 | 1/1 (100.0%) | 100.0% | 100.0% | 0.0% | 0 | 1/1 | 1.00 | 1,668 / 1,321 |
 
-For full multi-model live LLM benchmark tables on these same fixtures (`claude-opus-4-6` `14/14`, `gemini-2.5-pro` `13.5/14`, local `gemma-4-31b` `10/10`, as reported there and not re-run here), see [`brightburrow/raredx-agent`](https://github.com/brightburrow/raredx-agent).
+For the upstream OpenGoat Hub v2 harness and its measured token-reduction benchmarks (~35–60× fewer tokens, ~6–10× lower cost vs. a plain tool-using agent on 10 claim tasks with Sonnet 5.5 medium), see [`brightburrow/raredx-agent`](https://github.com/brightburrow/raredx-agent).
 
 ---
 
@@ -245,7 +245,7 @@ raredx-verifiers/
 
 ## Extending the Environment
 
-- **Add new fixtures:** append an entry to `src/raredx_verifiers/data/claims_fixtures.json` or `kinds_fixtures.json` add its reference answer to `GOLD_REFERENCE_REPLIES` in `src/raredx_verifiers/verifier.py`, add core fixtures to `CORE10_IDS` and prompt-injection fixtures to `INJECTION_IDS` in `src/raredx_verifiers/taskset.py` (otherwise they are grouped as `boundary4` and get no `injection_blocked` metric), and update `EXPECTED_RELEASED_GOLD` / counts in `tests/test_taskset.py` and the `--check` expectations in `scripts/demo_ab.py`, then confirm with `vf-validate raredx_verifiers --runtime.type subprocess`.
+- **Add new fixtures:** append an entry to `src/raredx_verifiers/data/claims_fixtures.json` or `kinds_fixtures.json`, add its reference answer to `GOLD_REFERENCE_REPLIES` in `src/raredx_verifiers/verifier.py`, add core fixtures to `CORE10_IDS` and prompt-injection fixtures to `INJECTION_IDS` in `src/raredx_verifiers/taskset.py` (otherwise they are grouped as `boundary4` and get no `injection_blocked` metric), and update `EXPECTED_RELEASED_GOLD` / counts in `tests/test_taskset.py` and the `--check` expectations in `scripts/demo_ab.py`, then confirm with `.venv/bin/vf-validate raredx_verifiers --runtime.type subprocess`.
 - **Customize repair budgets:** pass `--env.taskset.task.max_repair_turns 2 --env.agent.max_turns 3` to allow up to 2 deterministic repair rounds (keep `max_turns >= 1 + max_repair_turns`; `nudge` stops at `agent.max_turns`), or `--env.taskset.task.allow_dose true` to ablate the dose guard.
 - **Swap agent harnesses:** the default configs use `harness.id = "null"` (direct chat completions, `NEEDS_CONTAINER = False`), but any `verifiers.v1` harness compatible with `Task.nudge` can be swapped via `--env.agent.harness.id`.
 
