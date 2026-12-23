@@ -1,0 +1,24 @@
+# Verifier-guided Task.nudge repair on Prime Inference (PRIME_API_KEY)
+model = "openai/gpt-4.1-mini"
+num_rollouts = 1
+max_concurrent = 4
+
+[env.taskset]
+id = "raredx_verifiers"
+subset = "all23"
+
+[env.taskset.task]
+max_repair_turns = 1
+
+[env.agent]
+max_turns = 2
+
+[env.agent.harness]
+id = "null"
+
+[env.agent.runtime]
+type = "subprocess"
+
+[env.agent.sampling]
+temperature = 0.0
+max_tokens = 2048

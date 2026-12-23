@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "raredx-verifiers"
+version = "0.1.0"
+description = "Prime Intellect verifiers.v1 evaluation and verifier-guided repair Taskset ported from OpenGoat Rare Diseases Map (raredx-agent)."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+  { name = "Bright Burrow Labs" },
+]
+keywords = ["verifiers", "prime-intellect", "agentic-rl", "biomedical-ai", "evaluation", "rare-diseases"]
+dependencies = [
+  "verifiers",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=7.0.0",
+  "pytest-asyncio>=0.21.0",
+]
+
+[project.urls]
+Homepage = "https://brightburrowlabs.com"
+Repository = "https://github.com/brightburrow/raredx-verifiers"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/raredx_verifiers"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

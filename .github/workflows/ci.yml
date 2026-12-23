@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Create venv and install verifiers.v1 + raredx-verifiers
+        run: |
+          uv venv --python ${{ matrix.python-version }} .venv
+          uv pip install --python .venv/bin/python \
+            "verifiers @ git+https://github.com/PrimeIntellect-ai/verifiers.git" \
+            pytest pytest-asyncio
+          uv pip install --python .venv/bin/python --no-deps -e .
+
+      - name: Run pytest unit & integration tests
+        run: .venv/bin/pytest -v
+
+      - name: Run vf-validate (23 gold + 23 noop checks)
+        run: |
+          .venv/bin/vf-validate raredx_verifiers \
+            --runtime.type subprocess \
+            --clean \
+            -o /tmp/vf-ci-validate
+
+      - name: Run zero-credential end-to-end vf-run A/B harness check
+        run: .venv/bin/python scripts/demo_ab.py --check
+
+      - name: Verify archived summary replay & config dry-runs
+        run: |
+          python3 scripts/summarize_traces.py --from-summary results/demo_ab_all23.json >/dev/null
+          for cfg in configs/*.toml; do
+            LMSTUDIO_API_KEY=ci OPENAI_API_KEY=ci PRIME_API_KEY=ci \
+              .venv/bin/vf-run @ "$cfg" --dry-run -o /tmp/vf-ci-dry >/dev/null
+          done

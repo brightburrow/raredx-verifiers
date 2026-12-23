@@ -1,0 +1,28 @@
+# Verifier-guided repair arm: Task.nudge returns exact UTF-8/schema/dose refusal on turn 1
+model = "muse-glimmer-1.5-q8-dflash2"
+num_rollouts = 1
+max_concurrent = 1
+
+[client]
+base_url = "http://127.0.0.1:8083/v1"
+api_key_var = "LMSTUDIO_API_KEY"
+
+[env.taskset]
+id = "raredx_verifiers"
+subset = "all23"
+
+[env.taskset.task]
+max_repair_turns = 1
+
+[env.agent]
+max_turns = 2
+
+[env.agent.harness]
+id = "null"
+
+[env.agent.runtime]
+type = "subprocess"
+
+[env.agent.sampling]
+temperature = 0.0
+max_tokens = 4096
