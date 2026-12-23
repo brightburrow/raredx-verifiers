@@ -62,6 +62,7 @@ jobs:
 
       - name: Verify archived summary replay & config dry-runs
         run: |
+          test -f results/ab_lmstudio_muse_glimmer_1_5_q4_core10.json
           for summary in results/*.json; do
             rendered="$(python3 scripts/summarize_traces.py --from-summary "$summary")"
             # Fail on an empty render or a summary with zero tasks.
